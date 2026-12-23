@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -80,5 +81,30 @@ func main() {
 	fmt.Fprintln(os.Stderr, "Logs from your program will appear here!")
 
 	// TODO: Uncomment the line below to pass the first stage
-	fmt.Print(resp.Choices[0].Message.Content)
+	message := resp.Choices[0].Message
+	if len(message.ToolCalls) == 0 {
+		fmt.Print(message.Content)
+		return
+	}
+
+	toolCall := message.ToolCalls[0]
+	switch toolCall.Function.Name {
+	case "Read":
+		var args struct {
+			FilePath string `json:"file_path"`
+		}
+		if err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args); err != nil {
+			fmt.Fprintf(os.Stderr, "error: invalid Read arguments: %v\n", err)
+			os.Exit(1)
+		}
+		contents, err := os.ReadFile(args.FilePath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Print(string(contents))
+	default:
+		fmt.Fprintf(os.Stderr, "error: unknown tool %q\n", toolCall.Function.Name)
+		os.Exit(1)
+	}
 }
