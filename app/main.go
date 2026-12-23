@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -53,6 +54,24 @@ func main() {
 					},
 				},
 				"required": []string{"file_path"},
+			},
+		}),
+		openai.ChatCompletionFunctionTool(openai.FunctionDefinitionParam{
+			Name:        "Write",
+			Description: openai.String("Write content to a file"),
+			Parameters: openai.FunctionParameters{
+				"type":     "object",
+				"required": []string{"file_path", "content"},
+				"properties": map[string]any{
+					"file_path": map[string]any{
+						"type":        "string",
+						"description": "The path of the file to write to",
+					},
+					"content": map[string]any{
+						"type":        "string",
+						"description": "The content to write to the file",
+					},
+				},
 			},
 		}),
 	}
@@ -111,6 +130,23 @@ func executeTool(name, arguments string) string {
 			return fmt.Sprintf("error: %v", err)
 		}
 		return string(contents)
+	case "Write":
+		var args struct {
+			FilePath string `json:"file_path"`
+			Content  string `json:"content"`
+		}
+		if err := json.Unmarshal([]byte(arguments), &args); err != nil {
+			return fmt.Sprintf("error: invalid Write arguments: %v", err)
+		}
+		// Create missing parent folders so writes to new paths work.
+		if err := os.MkdirAll(filepath.Dir(args.FilePath), 0o755); err != nil {
+			return fmt.Sprintf("error: %v", err)
+		}
+		// WriteFile creates the file if missing and overwrites it if it exists.
+		if err := os.WriteFile(args.FilePath, []byte(args.Content), 0o644); err != nil {
+			return fmt.Sprintf("error: %v", err)
+		}
+		return fmt.Sprintf("Wrote %d bytes to %s", len(args.Content), args.FilePath)
 	default:
 		return fmt.Sprintf("error: unknown tool %q", name)
 	}
