@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/openai/openai-go/v3"
@@ -70,6 +71,20 @@ func main() {
 					"content": map[string]any{
 						"type":        "string",
 						"description": "The content to write to the file",
+					},
+				},
+			},
+		}),
+		openai.ChatCompletionFunctionTool(openai.FunctionDefinitionParam{
+			Name:        "Bash",
+			Description: openai.String("Execute a shell command"),
+			Parameters: openai.FunctionParameters{
+				"type":     "object",
+				"required": []string{"command"},
+				"properties": map[string]any{
+					"command": map[string]any{
+						"type":        "string",
+						"description": "The command to execute",
 					},
 				},
 			},
@@ -147,6 +162,20 @@ func executeTool(name, arguments string) string {
 			return fmt.Sprintf("error: %v", err)
 		}
 		return fmt.Sprintf("Wrote %d bytes to %s", len(args.Content), args.FilePath)
+	case "Bash":
+		var args struct {
+			Command string `json:"command"`
+		}
+		if err := json.Unmarshal([]byte(arguments), &args); err != nil {
+			return fmt.Sprintf("error: invalid Bash arguments: %v", err)
+		}
+		// CombinedOutput captures stdout and stderr together, in order.
+		output, err := exec.Command("sh", "-c", args.Command).CombinedOutput()
+		if err != nil {
+			// Non-zero exit or failure to start: include the output and the error.
+			return fmt.Sprintf("%s\nerror: %v", output, err)
+		}
+		return string(output)
 	default:
 		return fmt.Sprintf("error: unknown tool %q", name)
 	}
