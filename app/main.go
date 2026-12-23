@@ -39,72 +39,79 @@ func main() {
 	}
 
 	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
-	resp, err := client.Chat.Completions.New(context.Background(),
-		openai.ChatCompletionNewParams{
-			Model: model,
-			Messages: []openai.ChatCompletionMessageParamUnion{
-				{
-					OfUser: &openai.ChatCompletionUserMessageParam{
-						Content: openai.ChatCompletionUserMessageParamContentUnion{
-							OfString: openai.String(prompt),
-						},
+
+	tools := []openai.ChatCompletionToolUnionParam{
+		openai.ChatCompletionFunctionTool(openai.FunctionDefinitionParam{
+			Name:        "Read",
+			Description: openai.String("Read and return the contents of a file"),
+			Parameters: openai.FunctionParameters{
+				"type": "object",
+				"properties": map[string]any{
+					"file_path": map[string]any{
+						"type":        "string",
+						"description": "The path to the file to read",
 					},
 				},
+				"required": []string{"file_path"},
 			},
-			Tools: []openai.ChatCompletionToolUnionParam{
-				openai.ChatCompletionFunctionTool(openai.FunctionDefinitionParam{
-					Name:        "Read",
-					Description: openai.String("Read and return the contents of a file"),
-					Parameters: openai.FunctionParameters{
-						"type": "object",
-						"properties": map[string]any{
-							"file_path": map[string]any{
-								"type":        "string",
-								"description": "The path to the file to read",
-							},
-						},
-						"required": []string{"file_path"},
-					},
-				}),
+		}),
+	}
+
+	// The conversation so far. It grows with every turn of the loop.
+	messages := []openai.ChatCompletionMessageParamUnion{
+		openai.UserMessage(prompt),
+	}
+
+	for {
+		resp, err := client.Chat.Completions.New(context.Background(),
+			openai.ChatCompletionNewParams{
+				Model:    model,
+				Messages: messages,
+				Tools:    tools,
 			},
-		},
-	)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
-	if len(resp.Choices) == 0 {
-		panic("No choices in response")
-	}
-
-	// You can use print statements as follows for debugging, they'll be visible when running tests.
-	fmt.Fprintln(os.Stderr, "Logs from your program will appear here!")
-
-	// TODO: Uncomment the line below to pass the first stage
-	message := resp.Choices[0].Message
-	if len(message.ToolCalls) == 0 {
-		fmt.Print(message.Content)
-		return
-	}
-
-	toolCall := message.ToolCalls[0]
-	switch toolCall.Function.Name {
-	case "Read":
-		var args struct {
-			FilePath string `json:"file_path"`
-		}
-		if err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args); err != nil {
-			fmt.Fprintf(os.Stderr, "error: invalid Read arguments: %v\n", err)
-			os.Exit(1)
-		}
-		contents, err := os.ReadFile(args.FilePath)
+		)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Print(string(contents))
+		if len(resp.Choices) == 0 {
+			panic("No choices in response")
+		}
+
+		message := resp.Choices[0].Message
+		messages = append(messages, message.ToParam())
+
+		// No tool requested: this is the final answer.
+		if len(message.ToolCalls) == 0 {
+			fmt.Print(message.Content)
+			return
+		}
+
+		for _, toolCall := range message.ToolCalls {
+			fmt.Fprintf(os.Stderr, "tool call: %s %s\n", toolCall.Function.Name, toolCall.Function.Arguments)
+			result := executeTool(toolCall.Function.Name, toolCall.Function.Arguments)
+			messages = append(messages, openai.ToolMessage(result, toolCall.ID))
+		}
+	}
+}
+
+// executeTool runs one tool and returns its result as text for the model.
+// Errors are returned as text too, so the model can see them and recover.
+func executeTool(name, arguments string) string {
+	switch name {
+	case "Read":
+		var args struct {
+			FilePath string `json:"file_path"`
+		}
+		if err := json.Unmarshal([]byte(arguments), &args); err != nil {
+			return fmt.Sprintf("error: invalid Read arguments: %v", err)
+		}
+		contents, err := os.ReadFile(args.FilePath)
+		if err != nil {
+			return fmt.Sprintf("error: %v", err)
+		}
+		return string(contents)
 	default:
-		fmt.Fprintf(os.Stderr, "error: unknown tool %q\n", toolCall.Function.Name)
-		os.Exit(1)
+		return fmt.Sprintf("error: unknown tool %q", name)
 	}
 }
