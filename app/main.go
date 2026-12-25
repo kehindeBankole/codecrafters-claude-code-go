@@ -92,9 +92,13 @@ func main() {
 	}
 
 	// The conversation so far. It grows with every turn of the loop.
-	messages := []openai.ChatCompletionMessageParamUnion{
-		openai.UserMessage(prompt),
+	// Level 1: every skill's name and description goes in the system message.
+	// Level 2: a "/name" prompt is replaced by that one skill's body.
+	var messages []openai.ChatCompletionMessageParamUnion
+	if skills := discoverSkills(); len(skills) > 0 {
+		messages = append(messages, openai.SystemMessage(skillsSystemPrompt(skills)))
 	}
+	messages = append(messages, openai.UserMessage(expandSlashCommand(prompt)))
 
 	for {
 		resp, err := client.Chat.Completions.New(context.Background(),
